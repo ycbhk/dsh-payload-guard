@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply, Config } from '../index.js'
+import { apply, Config, createLlmStreamMeter } from '../index.js'
 
 function makeHarness(initialConfig = { keepImages: 3, dryRun: false }) {
   const entry = { options: { id: 'dsh-image-window', config: { ...initialConfig } } }
@@ -8,6 +8,7 @@ function makeHarness(initialConfig = { keepImages: 3, dryRun: false }) {
   const logs = []
   const updates = []
   let preStep = null
+  let llmStream = null
   const settings = {
     async update(ns, patch) {
       assert.equal(ns, 'dsh-image-window')
@@ -32,9 +33,15 @@ function makeHarness(initialConfig = { keepImages: 3, dryRun: false }) {
       return callback()
     },
     on(name, listener, options) {
-      assert.equal(name, 'agent/pre-step')
-      preStep = { listener, options }
-      return () => { preStep = null }
+      if (name === 'agent/pre-step') {
+        preStep = { listener, options }
+        return () => { preStep = null }
+      }
+      if (name === 'llm/stream') {
+        llmStream = { listener }
+        return () => { llmStream = null }
+      }
+      throw new Error(`unexpected event ${name}`)
     },
     inject(names, callback) {
       assert.deepEqual(names, ['connection', 'settings'])
@@ -51,7 +58,7 @@ function makeHarness(initialConfig = { keepImages: 3, dryRun: false }) {
     },
   }
   apply(ctx, {})
-  return { entry, routes, logs, updates, getPreStep: () => preStep }
+  return { entry, routes, logs, updates, getPreStep: () => preStep, getLlmStream: () => llmStream }
 }
 
 function makeSession(imageCounts, bytesPerImage = 300) {
@@ -121,6 +128,7 @@ test('apply exports Config and registers a prepended pre-step listener', () => {
   assert.equal(harness.routes.length, 1)
   assert.equal(harness.routes[0].path, '/api/image-window/settings')
   assert.deepEqual(harness.routes[0].methods, ['GET', 'POST'])
+  assert.ok(harness.getLlmStream())
 })
 
 test('pre-step offloads only the oldest images beyond keepImages and is idempotent', async () => {
@@ -194,6 +202,71 @@ test('requests above 6 MiB emit PAYLOAD_OVER_BUDGET without blocking the step', 
   const warning = harness.logs.find((entry) => entry.level === 'warn' && entry.message.startsWith('PAYLOAD_OVER_BUDGET:'))
   assert.ok(warning)
   assert.match(warning.message, /sessionId=text-session/)
+})
+
+test('llm/stream meter observes direct calls, covers system option, and passes the stream through unchanged', () => {
+  const logs = []
+  const meter = createLlmStreamMeter({
+    logger: {
+      info(message) { logs.push({ level: 'info', message }) },
+      warn(message) { logs.push({ level: 'warn', message }) },
+    },
+  })
+  const sentinel = { stream: true }
+  let nextCalls = 0
+  const returned = meter({
+    provider: 'reallyai',
+    model: 'deepseek-v4.1-flash',
+    purpose: 'compaction',
+    sessionId: 'session-abcdef123456',
+    system: 'one-shot system prompt '.repeat(20),
+    messages: [
+      { role: 'system', content: [{ type: 'text', text: 'loop system prompt '.repeat(20) }] },
+      { role: 'user', content: [{ type: 'text', text: 'hello '.repeat(40) }, { type: 'image', attachment: { bytes: 300 } }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'reply '.repeat(40) }] },
+      { role: 'tool', content: [{ type: 'text', text: 'tool output '.repeat(40) }] },
+    ],
+    tools: [{ name: 'demo', description: 'schema' }],
+  }, () => {
+    nextCalls += 1
+    return sentinel
+  })
+  assert.equal(returned, sentinel)
+  assert.equal(nextCalls, 1)
+  const line = logs.find((entry) => entry.message.startsWith('image-window request: '))
+  assert.ok(line)
+  const payload = JSON.parse(line.message.slice('image-window request: '.length))
+  assert.equal(payload.scope, 'llm/stream')
+  assert.equal(payload.purpose, 'compaction')
+  assert.equal(payload.sid, 'ef123456')
+  assert.equal(payload.provider, 'reallyai')
+  assert.equal(payload.toolsCount, 1)
+  assert.equal(payload.historyImages, 1)
+  assert.ok(payload.systemKB > 0)
+  assert.ok(payload.assistantKB > 0)
+  assert.ok(payload.toolOutputKB > 0)
+})
+
+test('llm/stream meter warns for direct requests above 6 MiB without throwing', () => {
+  const logs = []
+  const meter = createLlmStreamMeter({
+    logger: {
+      info(message) { logs.push({ level: 'info', message }) },
+      warn(message) { logs.push({ level: 'warn', message }) },
+    },
+  })
+  let nextCalls = 0
+  meter({
+    provider: 'reallyai',
+    model: 'deepseek-v4.1-flash',
+    purpose: 'title',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'lorem ipsum '.repeat(560_000) }] }],
+  }, () => {
+    nextCalls += 1
+    return []
+  })
+  assert.equal(nextCalls, 1)
+  assert.ok(logs.some((entry) => entry.level === 'warn' && entry.message.startsWith('PAYLOAD_OVER_BUDGET: llm/stream')))
 })
 
 test('incoming images count against the window and dry-run only logs', async () => {

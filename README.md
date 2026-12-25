@@ -10,6 +10,7 @@ DSH（DeepSeek Harness）插件：给模型请求加一个“历史图片窗口�
 - 新用户消息里的图片在首次请求时全部可见，即使超过窗口也如此；从下一步开始按窗口保留最新 N 张。
 - 对当前 profile 的所有会话生效，包括旧会话恢复后产生的新请求。
 - 每个 `agent/pre-step` 输出一行 `image-window payload: {...}` 日志（category 字节估算，不含正文）：工具 schema、系统、assistant、历史用户文本、工具输出、当前消息、历史/当前图片 base64 估算，以及内联 data URL / 长 base64 检测，用于定位大报文来源。
+- 同时监听共享的 `llm/stream` 瀑布，对**每一次最终模型调用**（包括摘要、标题、提示词改写、侧聊等不经过 `agent/pre-step` 的直接调用）输出 `image-window request: {...}` 估算日志，带 `purpose`、`sid`、provider/model；只观察，不修改请求。超过 6 MiB 同样记录 `PAYLOAD_OVER_BUDGET`。
 - 请求前字节守卫（阈值按估算值）：
   - 超过 **2.5 MiB**：本次请求把图片窗口临时收紧到最新 1 张。
   - 超过 **4 MiB**：主动调用 preset 内置的 `toolResultPruner.pruneSession()` 裁剪历史工具结果（dry-run 不执行）。

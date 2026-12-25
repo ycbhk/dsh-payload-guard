@@ -203,6 +203,65 @@ export function createImageWindowListener(ctx, fallback) {
   }
 }
 
+function roleEventType(role) {
+  switch (role) {
+    case 'system': return 'system/message'
+    case 'developer': return 'developer/message'
+    case 'assistant': return 'assistant/message'
+    case 'tool': return 'tool/result'
+    default: return 'user/message'
+  }
+}
+
+/**
+ * Measure every final LLM call at the shared `llm/stream` waterfall.
+ * This covers direct calls (compaction summaries, titles, prompt rewriting,
+ * side chats) that never pass through `agent/pre-step`. Observation only:
+ * the request is passed to `next()` unchanged.
+ */
+export function createLlmStreamMeter(ctx) {
+  return function llmStreamMeter(options, next) {
+    try {
+      const rows = []
+      if (typeof options?.system === 'string' && options.system.length > 0) {
+        rows.push({
+          type: 'system/message',
+          message: { role: 'system', content: [{ type: 'text', text: options.system }] },
+        })
+      }
+      if (Array.isArray(options?.messages)) {
+        for (const message of options.messages) {
+          rows.push({ type: roleEventType(message?.role), message })
+        }
+      }
+      const breakdown = measureRequestPayload(rows, [], options?.tools)
+      const rawSid = options?.sessionId
+      const sid = typeof rawSid === 'string' ? rawSid.slice(-8) : undefined
+      const summary = {
+        scope: 'llm/stream',
+        sessionId: rawSid,
+        sid,
+        purpose: options?.purpose ?? 'conversation',
+        provider: options?.provider,
+        model: options?.model,
+        messageCount: Array.isArray(options?.messages) ? options.messages.length : 0,
+        ...breakdown,
+      }
+      ctx.logger?.info?.(`image-window request: ${JSON.stringify(summary)}`)
+      if (breakdown.estimatedTotalKB > HARD_BUDGET_KB) {
+        ctx.logger?.warn?.(
+          `PAYLOAD_OVER_BUDGET: llm/stream estimated ${breakdown.estimatedTotalMiB} MiB exceeds hard budget `
+          + `${HARD_BUDGET_KB / 1024} MiB; purpose=${summary.purpose} sid=${sid} `
+          + `provider=${summary.provider} model=${summary.model}`,
+        )
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`image-window: request measurement failed: ${error?.message ?? String(error)}`)
+    }
+    return next()
+  }
+}
+
 async function handleSettings(scope, pluginCtx, fallback, request) {
   if (request.method === 'GET') {
     return json(200, {
@@ -262,6 +321,10 @@ export function apply(ctx, config) {
   ctx.effect(
     () => ctx.on('agent/pre-step', createImageWindowListener(ctx, fallback), { prepend: true }),
     'dsh-image-window: pre-step image window',
+  )
+  ctx.effect(
+    () => ctx.on('llm/stream', createLlmStreamMeter(ctx)),
+    'dsh-image-window: llm stream meter',
   )
   ctx.inject(['connection', 'settings'], (scope) => {
     scope.effect(
