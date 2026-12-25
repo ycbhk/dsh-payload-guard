@@ -1,5 +1,5 @@
 /**
- * dsh-image-window — Host half.
+ * dsh-payload-guard（报文守卫）— Host half.
  *
  * Before each model step, keeps only the newest N retained images on the
  * session surface by appending the built-in durable `image/offload` event for
@@ -18,14 +18,14 @@ import {
 } from './policy.js'
 import { measureRequestPayload } from './measure.js'
 
-export const name = 'dsh-image-window'
+export const name = 'dsh-payload-guard'
 
 export const Config = z.object({
   keepImages: z.number().step(1).min(MIN_KEEP_IMAGES).max(MAX_KEEP_IMAGES).default(DEFAULT_SETTINGS.keepImages).volatile(),
   dryRun: z.boolean().default(DEFAULT_SETTINGS.dryRun).volatile(),
 })
 
-const SETTINGS_PATH = '/api/image-window/settings'
+const SETTINGS_PATH = '/api/payload-guard/settings'
 const SOFT_BUDGET_KB = 2.5 * 1024
 const PRUNE_BUDGET_KB = 4 * 1024
 const HARD_BUDGET_KB = 6 * 1024
@@ -104,7 +104,7 @@ function collectSurfaceSnapshot(session) {
 }
 
 /** Build the prepended `agent/pre-step` waterfall listener. */
-export function createImageWindowListener(ctx, fallback) {
+export function createPayloadGuardListener(ctx, fallback) {
   return async (payload, next) => {
     const { agent, messages, signal } = payload ?? {}
     if (signal?.aborted !== true) {
@@ -125,14 +125,14 @@ export function createImageWindowListener(ctx, fallback) {
           if (plan.targets.length > 0) {
             if (config.dryRun) {
               ctx.logger?.info?.(
-                `image-window (dry-run): would offload ${plan.offloadCount} oldest image occurrence(s); `
+                `payload-guard (dry-run): would offload ${plan.offloadCount} oldest image occurrence(s); `
                 + `keep=${effectiveKeep} before=${plan.retainedBefore} incoming=${incoming} `
                 + `targets=${JSON.stringify(plan.targets)}`,
               )
             } else {
               session.append('image/offload', { targets: plan.targets })
               ctx.logger?.info?.(
-                `image-window: offloaded ${plan.offloadCount} oldest image occurrence(s); `
+                `payload-guard: offloaded ${plan.offloadCount} oldest image occurrence(s); `
                 + `keep=${effectiveKeep} before=${plan.retainedBefore} after=${plan.retainedAfter} incoming=${incoming}`,
               )
               snapshot = collectSurfaceSnapshot(session)
@@ -151,17 +151,17 @@ export function createImageWindowListener(ctx, fallback) {
                 proactivePrunedResults = Array.isArray(pruneResult?.pruned) ? pruneResult.pruned.length : 0
                 if (proactivePrunedResults > 0) {
                   ctx.logger?.info?.(
-                    `image-window: proactive tool-result prune replaced ${proactivePrunedResults} result(s), `
+                    `payload-guard: proactive tool-result prune replaced ${proactivePrunedResults} result(s), `
                     + `charsRemoved=${pruneResult?.charsRemoved ?? 0}`,
                   )
                   snapshot = collectSurfaceSnapshot(session)
                   breakdown = measureRequestPayload(snapshot.messages, messages, tools)
                 }
               } else {
-                ctx.logger?.warn?.('image-window: payload above 4 MiB but toolResultPruner is unavailable')
+                ctx.logger?.warn?.('payload-guard: payload above 4 MiB but toolResultPruner is unavailable')
               }
             } catch (pruneError) {
-              ctx.logger?.warn?.(`image-window: proactive tool-result prune failed: ${pruneError?.message ?? String(pruneError)}`)
+              ctx.logger?.warn?.(`payload-guard: proactive tool-result prune failed: ${pruneError?.message ?? String(pruneError)}`)
             }
           }
 
@@ -170,7 +170,7 @@ export function createImageWindowListener(ctx, fallback) {
           const evolution = header?.config ?? payload?.modelSelection ?? {}
           const sid = typeof session.id === 'string' ? session.id.slice(-8) : undefined
           try {
-            ctx.logger?.info?.((`image-window payload: ${JSON.stringify({
+            ctx.logger?.info?.((`payload-guard payload: ${JSON.stringify({
               sessionId: session.id,
               sid,
               provider: evolution.provider,
@@ -184,7 +184,7 @@ export function createImageWindowListener(ctx, fallback) {
               ...breakdown,
             })}`))
           } catch (measureError) {
-            ctx.logger?.warn?.(`image-window: payload measurement failed: ${measureError?.message ?? String(measureError)}`)
+            ctx.logger?.warn?.(`payload-guard: payload measurement failed: ${measureError?.message ?? String(measureError)}`)
           }
           if (overHardLimit) {
             ctx.logger?.warn?.(
@@ -196,7 +196,7 @@ export function createImageWindowListener(ctx, fallback) {
         }
       } catch (error) {
         // Never break a turn because optional image pruning failed.
-        ctx.logger?.warn?.(`image-window: skipped offload: ${error?.message ?? String(error)}`)
+        ctx.logger?.warn?.(`payload-guard: skipped offload: ${error?.message ?? String(error)}`)
       }
     }
     return next()
@@ -247,7 +247,7 @@ export function createLlmStreamMeter(ctx) {
         messageCount: Array.isArray(options?.messages) ? options.messages.length : 0,
         ...breakdown,
       }
-      ctx.logger?.info?.(`image-window request: ${JSON.stringify(summary)}`)
+      ctx.logger?.info?.(`payload-guard request: ${JSON.stringify(summary)}`)
       if (breakdown.estimatedTotalKB > HARD_BUDGET_KB) {
         ctx.logger?.warn?.(
           `PAYLOAD_OVER_BUDGET: llm/stream estimated ${breakdown.estimatedTotalMiB} MiB exceeds hard budget `
@@ -256,7 +256,7 @@ export function createLlmStreamMeter(ctx) {
         )
       }
     } catch (error) {
-      ctx.logger?.warn?.(`image-window: request measurement failed: ${error?.message ?? String(error)}`)
+      ctx.logger?.warn?.(`payload-guard: request measurement failed: ${error?.message ?? String(error)}`)
     }
     return next()
   }
@@ -319,12 +319,12 @@ export function apply(ctx, config) {
   const rawEntryConfig = ctx.fiber?.entry?.options?.config
   const fallback = normalizeSettings(rawEntryConfig !== null && typeof rawEntryConfig === 'object' ? rawEntryConfig : config)
   ctx.effect(
-    () => ctx.on('agent/pre-step', createImageWindowListener(ctx, fallback), { prepend: true }),
-    'dsh-image-window: pre-step image window',
+    () => ctx.on('agent/pre-step', createPayloadGuardListener(ctx, fallback), { prepend: true }),
+    'dsh-payload-guard: pre-step payload guard',
   )
   ctx.effect(
     () => ctx.on('llm/stream', createLlmStreamMeter(ctx)),
-    'dsh-image-window: llm stream meter',
+    'dsh-payload-guard: llm stream meter',
   )
   ctx.inject(['connection', 'settings'], (scope) => {
     scope.effect(
@@ -334,7 +334,7 @@ export function apply(ctx, config) {
         requestBody: 'buffered',
         fetch: (request) => handleSettings(scope, ctx, fallback, request),
       }),
-      'dsh-image-window: settings route',
+      'dsh-payload-guard: settings route',
     )
   })
 }

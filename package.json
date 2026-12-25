@@ -1,8 +1,8 @@
 {
-  "name": "dsh-image-window",
-  "version": "0.1.0",
+  "name": "dsh-payload-guard",
+  "version": "0.2.0",
   "private": true,
-  "description": "Keeps only the newest N images in DSH model requests and offloads older history images to path placeholders.",
+  "description": "Payload Guard（报文守卫）：meters every DSH model request, keeps only the newest images, trims oversized tool outputs, and guards request byte budgets.",
   "type": "module",
   "icon": "icon.svg",
   "exports": {
@@ -29,7 +29,7 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "check": "node --check index.js && node --check policy.js && node --check client.js",
+    "check": "node --check index.js && node --check policy.js && node --check measure.js && node --check client.js",
     "test": "node --test tests/policy.test.mjs tests/measure.test.mjs tests/host.test.mjs"
   },
   "dsh": {

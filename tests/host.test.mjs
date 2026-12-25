@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { apply, Config, createLlmStreamMeter } from '../index.js'
 
 function makeHarness(initialConfig = { keepImages: 3, dryRun: false }) {
-  const entry = { options: { id: 'dsh-image-window', config: { ...initialConfig } } }
+  const entry = { options: { id: 'dsh-payload-guard', config: { ...initialConfig } } }
   const routes = []
   const logs = []
   const updates = []
@@ -11,7 +11,7 @@ function makeHarness(initialConfig = { keepImages: 3, dryRun: false }) {
   let llmStream = null
   const settings = {
     async update(ns, patch) {
-      assert.equal(ns, 'dsh-image-window')
+      assert.equal(ns, 'dsh-payload-guard')
       updates.push({ ns, patch })
       Object.assign(entry.options.config, patch)
     },
@@ -126,7 +126,7 @@ test('apply exports Config and registers a prepended pre-step listener', () => {
   assert.equal(typeof Config, 'function')
   assert.equal(harness.getPreStep().options.prepend, true)
   assert.equal(harness.routes.length, 1)
-  assert.equal(harness.routes[0].path, '/api/image-window/settings')
+  assert.equal(harness.routes[0].path, '/api/payload-guard/settings')
   assert.deepEqual(harness.routes[0].methods, ['GET', 'POST'])
   assert.ok(harness.getLlmStream())
 })
@@ -146,9 +146,9 @@ test('pre-step offloads only the oldest images beyond keepImages and is idempote
   assert.equal(result.nextCalls, 1)
   assert.equal(session.appends.length, 1)
   assert.match(harness.logs[0].message, /offloaded 2 oldest image occurrence/)
-  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('image-window payload: '))
+  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('payload-guard payload: '))
   assert.ok(payloadLog)
-  const payload = JSON.parse(payloadLog.message.slice('image-window payload: '.length))
+  const payload = JSON.parse(payloadLog.message.slice('payload-guard payload: '.length))
   assert.equal(payload.offloadedImages, 2)
   assert.equal(payload.historyImages, 3)
   assert.equal(payload.estimatedTotalKB > 0, true)
@@ -162,8 +162,8 @@ test('requests above 2.5 MiB shrink the image window to the newest image', async
   assert.equal(session.appends.length, 1)
   assert.equal(session.appends[0].targets.length, 4)
   assert.deepEqual(session.appends[0].targets.map((target) => target.seq), [10, 11, 12, 13])
-  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('image-window payload: '))
-  const payload = JSON.parse(payloadLog.message.slice('image-window payload: '.length))
+  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('payload-guard payload: '))
+  const payload = JSON.parse(payloadLog.message.slice('payload-guard payload: '.length))
   assert.equal(payload.effectiveKeepImages, 1)
   assert.equal(payload.softLimitHit, true)
   assert.equal(payload.historyImages, 1)
@@ -189,8 +189,8 @@ test('requests above 4 MiB proactively call the built-in tool-result pruner', as
   assert.equal(result.nextCalls, 1)
   assert.equal(pruneCalls, 1)
   assert.match(harness.logs.find((entry) => entry.message.includes('proactive tool-result prune')).message, /replaced 2 result/)
-  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('image-window payload: '))
-  assert.equal(JSON.parse(payloadLog.message.slice('image-window payload: '.length)).proactivePrunedResults, 2)
+  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('payload-guard payload: '))
+  assert.equal(JSON.parse(payloadLog.message.slice('payload-guard payload: '.length)).proactivePrunedResults, 2)
 })
 
 test('requests above 6 MiB emit PAYLOAD_OVER_BUDGET without blocking the step', async () => {
@@ -233,9 +233,9 @@ test('llm/stream meter observes direct calls, covers system option, and passes t
   })
   assert.equal(returned, sentinel)
   assert.equal(nextCalls, 1)
-  const line = logs.find((entry) => entry.message.startsWith('image-window request: '))
+  const line = logs.find((entry) => entry.message.startsWith('payload-guard request: '))
   assert.ok(line)
-  const payload = JSON.parse(line.message.slice('image-window request: '.length))
+  const payload = JSON.parse(line.message.slice('payload-guard request: '.length))
   assert.equal(payload.scope, 'llm/stream')
   assert.equal(payload.purpose, 'compaction')
   assert.equal(payload.sid, 'ef123456')
@@ -296,14 +296,14 @@ test('settings route reads, validates, and persists values through the settings 
   const harness = makeHarness({ keepImages: 4, dryRun: false })
   const route = harness.routes[0]
 
-  let response = await route.fetch(new Request('http://localhost/api/image-window/settings'))
+  let response = await route.fetch(new Request('http://localhost/api/payload-guard/settings'))
   assert.equal(response.status, 200)
   let body = await response.json()
   assert.deepEqual(body.values, { keepImages: 4, dryRun: false })
   assert.deepEqual(body.defaults, { keepImages: 2, dryRun: false })
   assert.deepEqual(body.limits, { keepImages: { min: 1, max: 8 } })
 
-  response = await route.fetch(new Request('http://localhost/api/image-window/settings', {
+  response = await route.fetch(new Request('http://localhost/api/payload-guard/settings', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ keepImages: 2, dryRun: true }),
@@ -311,10 +311,10 @@ test('settings route reads, validates, and persists values through the settings 
   assert.equal(response.status, 200)
   body = await response.json()
   assert.deepEqual(body.values, { keepImages: 2, dryRun: true })
-  assert.deepEqual(harness.updates, [{ ns: 'dsh-image-window', patch: { keepImages: 2, dryRun: true } }])
+  assert.deepEqual(harness.updates, [{ ns: 'dsh-payload-guard', patch: { keepImages: 2, dryRun: true } }])
 
   for (const invalid of [{ keepImages: 0 }, { keepImages: 9 }, { keepImages: 2.5 }, { dryRun: 'yes' }]) {
-    response = await route.fetch(new Request('http://localhost/api/image-window/settings', {
+    response = await route.fetch(new Request('http://localhost/api/payload-guard/settings', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(invalid),
@@ -322,7 +322,7 @@ test('settings route reads, validates, and persists values through the settings 
     assert.equal(response.status, 400)
     assert.equal((await response.json()).ok, false)
   }
-  response = await route.fetch(new Request('http://localhost/api/image-window/settings', { method: 'POST', body: '{bad' }))
+  response = await route.fetch(new Request('http://localhost/api/payload-guard/settings', { method: 'POST', body: '{bad' }))
   assert.equal(response.status, 400)
   assert.equal((await response.json()).code, 'INVALID_BODY')
 })

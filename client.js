@@ -1,12 +1,12 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-image-window',
+  id: 'dsh-payload-guard',
   factory(require) {
     const React = require('react')
     const h = React.createElement
     const { useCallback, useEffect, useId, useRef, useState } = React
 
-    const NS = 'dsh-image-window'
-    const PATH = '/api/image-window/settings'
+    const NS = 'dsh-payload-guard'
+    const PATH = '/api/payload-guard/settings'
     const FALLBACK_DEFAULTS = { keepImages: 2, dryRun: false }
 
     const CSS = `
@@ -108,7 +108,7 @@ window.__ModuleLoader__.load({
             setPhase('ready')
           } catch (error) {
             if (!alive.current) return
-            console.error('[dsh-image-window] failed to load settings', error)
+            console.error('[dsh-payload-guard] failed to load settings', error)
             setPhase('error')
             const detail = error instanceof UiError ? error.message : ''
             setStatus({ tone: 'error', text: t('error.load') + (detail ? ': ' + detail : '') })
@@ -148,7 +148,7 @@ window.__ModuleLoader__.load({
             setStatus({ tone: 'success', text: t('saved') })
           } catch (error) {
             if (!alive.current) return
-            console.error('[dsh-image-window] failed to save settings', error)
+            console.error('[dsh-payload-guard] failed to save settings', error)
             const detail = error instanceof UiError ? error.message : ''
             setStatus({ tone: 'error', text: t('error.save') + (detail ? ': ' + detail : '') })
           } finally {
@@ -259,6 +259,10 @@ window.__ModuleLoader__.load({
               h('h3', { className: 'iw-group-title' }, t('backstop.title')),
               h('p', { className: 'iw-note' }, t('backstop.body')),
             ),
+            h('section', { className: 'iw-group' },
+              h('h3', { className: 'iw-group-title' }, t('guard.title')),
+              h('p', { className: 'iw-note' }, t('guard.body')),
+            ),
           ),
         )
       }
@@ -267,23 +271,23 @@ window.__ModuleLoader__.load({
     function installStyles() {
       if (typeof document === 'undefined') return undefined
       const tag = document.createElement('style')
-      tag.dataset.dshImageWindow = '1'
+      tag.dataset.dshPayloadGuard = '1'
       tag.textContent = CSS
       document.head.append(tag)
       return () => { tag.remove() }
     }
 
     return {
-      name: 'dsh-image-window',
+      name: 'dsh-payload-guard',
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(
           () => ctx.locale.register(NS, {
             zh: {
-              'nav': '图片窗口',
-              'title': '对话图片窗口',
-              'intro': '每条请求只保留最近保留数量的历史图片；新消息首次携带的图片仍全部发送。更早的历史图片会变成带本地路径的文字占位符，需要时模型可以用 read_image 重新读取。',
-              'group.window': '窗口设置',
+              'nav': '报文守卫',
+              'title': '报文守卫',
+              'intro': '监控并压缩每次模型请求的报文：保留最近的图片，裁剪超长工具结果，并记录请求体分类估算。更早的历史图片会变成带本地路径的文字占位符，需要时模型可以用 read_image 重新读取。',
+              'group.window': '历史图片窗口',
               'keep.title': '保留最近图片数',
               'keep.hint': '默认 2，建议 1–3。数值越小报文越省；调大后模型能直接看到更多尚未卸载的旧图。',
               'keep.choice': '保留最近图片数',
@@ -312,12 +316,14 @@ window.__ModuleLoader__.load({
               'error.unknown': '未知错误',
               'backstop.title': '提供方兜底上限',
               'backstop.body': 'llm-pi-ai 中的 reallyai、reallyai-gpt 与 maas 路由已配置兜底预算：单次请求最多 3 张图片、2 MiB base64 图片载荷，图片按约 1024×1024 像素、单张约 0.5 MiB 原始字节缩放；超限时由内置插件 dsh-compaction-image-offload 卸载最旧的图片。若之后修改了 llm-pi-ai 的图片预算，以实际配置为准。',
+              'guard.title': '自动守卫（固定规则）',
+              'guard.body': '估算请求体超过 2.5 MiB 时，本次请求的图片窗口自动收紧到最新 1 张；超过 4 MiB 时主动裁剪历史工具结果；超过 6 MiB 时记录 PAYLOAD_OVER_BUDGET 告警但不阻断请求。每个请求的估算写入 DSH 日志（payload-guard payload / payload-guard request）。',
             },
             en: {
-              'nav': 'Image window',
-              'title': 'Conversation image window',
-              'intro': 'Each request retains only the newest N historical images; images in a newly sent message are still delivered in full on their first request. Older history images become text placeholders with their local paths, which the model can reopen with read_image when needed.',
-              'group.window': 'Window settings',
+              'nav': 'Payload guard',
+              'title': 'Payload guard',
+              'intro': 'Monitors and reduces every model request payload: keeps recent images, trims oversized tool results, and logs a content-free byte breakdown. Older history images become text placeholders with their local paths, which the model can reopen with read_image when needed.',
+              'group.window': 'Historical image window',
               'keep.title': 'Recent images to keep',
               'keep.hint': 'Default 2; 1–3 is recommended. Smaller values reduce the request payload; raising the limit lets the model see more older images that have not already been offloaded.',
               'keep.choice': 'Recent images to keep',
@@ -346,16 +352,18 @@ window.__ModuleLoader__.load({
               'error.unknown': 'Unknown error',
               'backstop.title': 'Provider backstop limits',
               'backstop.body': 'The reallyai, reallyai-gpt, and maas routes in llm-pi-ai have backstop budgets: at most 3 images and 2 MiB of base64 image payload per request, with images scaled to about a 1024×1024 pixel budget and about 0.5 MiB of raw bytes each. When exceeded, the built-in dsh-compaction-image-offload plugin removes the oldest images. If llm-pi-ai image budgets are changed later, the actual configuration wins.',
+              'guard.title': 'Automatic guard (fixed rules)',
+              'guard.body': 'When an estimated request exceeds 2.5 MiB, the image window shrinks to the newest 1 image for that request. Above 4 MiB, historical tool results are proactively pruned. Above 6 MiB, a PAYLOAD_OVER_BUDGET warning is logged without blocking the request. Per-request estimates are written to the DSH log (payload-guard payload / payload-guard request).',
             },
           }),
-          'dsh-image-window: locale',
+          'dsh-payload-guard: locale',
         )
-        ctx.effect(installStyles, 'dsh-image-window: styles')
+        ctx.effect(installStyles, 'dsh-payload-guard: styles')
         const t = ctx.locale.bind(NS)
         const Panel = createPanel(t)
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
-          id: 'image-window',
+          id: 'payload-guard',
           order: 55,
           label: () => t('nav'),
           locale: NS,

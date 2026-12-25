@@ -1,5 +1,5 @@
 /**
- * Pure image-window policy for dsh-image-window.
+ * Pure image-window policy for dsh-payload-guard (报文守卫).
  *
  * No DSH imports live here so the selection logic can be tested with plain Node.
  */

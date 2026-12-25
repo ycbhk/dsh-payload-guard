@@ -1,6 +1,6 @@
-# dsh-image-window
+# dsh-payload-guard（报文守卫）
 
-DSH（DeepSeek Harness）插件：给模型请求加一个“历史图片窗口”。每条请求只保留最新的 N 张历史图片（单条新消息首次携带的图片仍全部发送），更早的历史图片用内置的持久化 `image/offload` 事件替换为带本地路径的占位文本，避免文本压缩后历史图片仍把报文撑大。
+DSH（DeepSeek Harness）插件 **Payload Guard / 报文守卫**：监控并压缩每条模型请求的报文体积。它包含历史图片窗口、全路径请求体计量、工具结果自动裁剪和三档字节守卫，避免文本压缩后历史图片或工具输出仍把报文撑大。
 
 ## 功能
 
@@ -9,13 +9,13 @@ DSH（DeepSeek Harness）插件：给模型请求加一个“历史图片窗口�
 - 超出的最老图片出现位置追加内置 `image/offload` 事件，复用 DSH 自带的投影与占位文本逻辑。
 - 新用户消息里的图片在首次请求时全部可见，即使超过窗口也如此；从下一步开始按窗口保留最新 N 张。
 - 对当前 profile 的所有会话生效，包括旧会话恢复后产生的新请求。
-- 每个 `agent/pre-step` 输出一行 `image-window payload: {...}` 日志（category 字节估算，不含正文）：工具 schema、系统、assistant、历史用户文本、工具输出、当前消息、历史/当前图片 base64 估算，以及内联 data URL / 长 base64 检测，用于定位大报文来源。
-- 同时监听共享的 `llm/stream` 瀑布，对**每一次最终模型调用**（包括摘要、标题、提示词改写、侧聊等不经过 `agent/pre-step` 的直接调用）输出 `image-window request: {...}` 估算日志，带 `purpose`、`sid`、provider/model；只观察，不修改请求。超过 6 MiB 同样记录 `PAYLOAD_OVER_BUDGET`。
+- 每个 `agent/pre-step` 输出一行 `payload-guard payload: {...}` 日志（category 字节估算，不含正文）：工具 schema、系统、assistant、历史用户文本、工具输出、当前消息、历史/当前图片 base64 估算，以及内联 data URL / 长 base64 检测，用于定位大报文来源。
+- 同时监听共享的 `llm/stream` 瀑布，对**每一次最终模型调用**（包括摘要、标题、提示词改写、侧聊等不经过 `agent/pre-step` 的直接调用）输出 `payload-guard request: {...}` 估算日志，带 `purpose`、`sid`、provider/model；只观察，不修改请求。超过 6 MiB 同样记录 `PAYLOAD_OVER_BUDGET`。
 - 请求前字节守卫（阈值按估算值）：
   - 超过 **2.5 MiB**：本次请求把图片窗口临时收紧到最新 1 张。
   - 超过 **4 MiB**：主动调用 preset 内置的 `toolResultPruner.pruneSession()` 裁剪历史工具结果（dry-run 不执行）。
   - 超过 **6 MiB**：写一条 `PAYLOAD_OVER_BUDGET:` 警告日志，包含 sessionId、turn/step、provider/model，但默认不阻断请求。
-- 提供可视化设置面板：**设置 → 图片窗口**。
+- 提供可视化设置面板：**设置 → 报文守卫**（英文环境为 **Payload guard**）。
 
 ## 设置面板
 
@@ -25,7 +25,7 @@ DSH（DeepSeek Harness）插件：给模型请求加一个“历史图片窗口�
 
 卸载是持久决定：保存更小的保留数只影响之后的请求，之后调大保留数或关闭、卸载插件都不会把已卸载的图片恢复成可视图。占位文本保留附件标识和本地只读路径，模型需要时可用 `read_image` 重新读取；重新读取会作为新的最新图片出现。
 
-## 方案 A 兜底
+## 提供方兜底上限
 
 配合 `llm-pi-ai` 提供方图片预算使用（`reallyai`、`reallyai-gpt`、`maas`）：
 
@@ -75,7 +75,7 @@ tool-result-pruner:
 
 ## 安装
 
-在 DSH 中通过 **插件 → 添加插件** 选择本目录，或用 `plugin_manager` 的 `install_bundle` 指向本目录。包名为 `dsh-image-window`，兼容 DSH `^0.3.0-rc.3`。
+在 DSH 中通过 **插件 → 添加插件** 选择本目录，或用 `plugin_manager` 的 `install_bundle` 指向本目录。包名为 `dsh-payload-guard`，中文名 **报文守卫**，兼容 DSH `^0.3.0-rc.3`。
 
 ## 开发与测试
 
