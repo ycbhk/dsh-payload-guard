@@ -3,6 +3,25 @@
   "version": "0.2.0",
   "private": true,
   "description": "Payload Guard（报文守卫）：meters every DSH model request, keeps only the newest images, trims oversized tool outputs, and guards request byte budgets.",
+  "license": "MIT",
+  "author": "丶逆",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "plugin",
+    "payload",
+    "context-window",
+    "compaction"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ycbhk/dsh-payload-guard.git"
+  },
+  "homepage": "https://github.com/ycbhk/dsh-payload-guard#readme",
+  "bugs": {
+    "url": "https://github.com/ycbhk/dsh-payload-guard/issues"
+  },
   "type": "module",
   "icon": "icon.svg",
   "exports": {
@@ -19,7 +38,11 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "docs"
   ],
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.20.1"
