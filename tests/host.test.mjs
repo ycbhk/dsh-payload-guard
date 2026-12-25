@@ -54,19 +54,22 @@ function makeHarness(initialConfig = { keepImages: 3, dryRun: false }) {
   return { entry, routes, logs, updates, getPreStep: () => preStep }
 }
 
-function makeSession(imageCounts) {
+function makeSession(imageCounts, bytesPerImage = 300) {
   const events = new Map()
   const messages = new Map()
   let seq = 10
   for (const count of imageCounts) {
     const content = []
-    for (let i = 0; i < count; i += 1) content.push({ type: 'image', offloaded: false })
+    for (let i = 0; i < count; i += 1) {
+      content.push({ type: 'image', offloaded: false, attachment: { bytes: bytesPerImage } })
+    }
     events.set(seq, { type: 'user/message', data: {} })
     messages.set(seq, { role: 'user', content })
     seq += 1
   }
   const appends = []
   return {
+    id: 'test-session',
     appends,
     surface: { nodes: [...events.keys()] },
     eventAt(s) { return events.get(s) },
@@ -85,11 +88,27 @@ function makeSession(imageCounts) {
   }
 }
 
-async function runPreStep(harness, session, incoming = []) {
+function makeTextSession(text, type = 'tool/result') {
+  const event = { type, data: {} }
+  const role = type === 'tool/result' ? 'tool' : 'user'
+  const message = { role, content: [{ type: 'text', text }] }
+  return {
+    id: 'text-session',
+    surface: { nodes: [10] },
+    eventAt(seq) { return seq === 10 ? event : undefined },
+    deriveEventMessage(candidate) {
+      if (candidate === event) return message
+      throw new Error('missing event')
+    },
+    append() { throw new Error('unexpected append') },
+  }
+}
+
+async function runPreStep(harness, session, incoming = [], agentExtras = {}) {
   const { listener } = harness.getPreStep()
   let nextCalls = 0
   const decision = await listener(
-    { agent: { session }, messages: incoming, signal: new AbortController().signal },
+    { agent: { session, ...agentExtras }, messages: incoming, signal: new AbortController().signal },
     async () => { nextCalls += 1; return { kind: 'enter', messages: incoming } },
   )
   return { decision, nextCalls }
@@ -125,6 +144,56 @@ test('pre-step offloads only the oldest images beyond keepImages and is idempote
   assert.equal(payload.offloadedImages, 2)
   assert.equal(payload.historyImages, 3)
   assert.equal(payload.estimatedTotalKB > 0, true)
+})
+
+test('requests above 2.5 MiB shrink the image window to the newest image', async () => {
+  const harness = makeHarness({ keepImages: 3, dryRun: false })
+  const session = makeSession([1, 1, 1, 1, 1], 1_500_000)
+  const result = await runPreStep(harness, session)
+  assert.equal(result.nextCalls, 1)
+  assert.equal(session.appends.length, 1)
+  assert.equal(session.appends[0].targets.length, 4)
+  assert.deepEqual(session.appends[0].targets.map((target) => target.seq), [10, 11, 12, 13])
+  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('image-window payload: '))
+  const payload = JSON.parse(payloadLog.message.slice('image-window payload: '.length))
+  assert.equal(payload.effectiveKeepImages, 1)
+  assert.equal(payload.softLimitHit, true)
+  assert.equal(payload.historyImages, 1)
+})
+
+test('requests above 4 MiB proactively call the built-in tool-result pruner', async () => {
+  const harness = makeHarness({ keepImages: 1, dryRun: false })
+  const session = makeTextSession('lorem ipsum '.repeat(400_000))
+  let pruneCalls = 0
+  const result = await runPreStep(harness, session, [], {
+    ctx: {
+      get(name) {
+        assert.equal(name, 'toolResultPruner')
+        return {
+          pruneSession() {
+            pruneCalls += 1
+            return { pruned: [{}, {}], charsRemoved: 12345 }
+          },
+        }
+      },
+    },
+  })
+  assert.equal(result.nextCalls, 1)
+  assert.equal(pruneCalls, 1)
+  assert.match(harness.logs.find((entry) => entry.message.includes('proactive tool-result prune')).message, /replaced 2 result/)
+  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('image-window payload: '))
+  assert.equal(JSON.parse(payloadLog.message.slice('image-window payload: '.length)).proactivePrunedResults, 2)
+})
+
+test('requests above 6 MiB emit PAYLOAD_OVER_BUDGET without blocking the step', async () => {
+  const harness = makeHarness({ keepImages: 1, dryRun: false })
+  const session = makeTextSession('lorem ipsum '.repeat(560_000))
+  const result = await runPreStep(harness, session)
+  assert.equal(result.nextCalls, 1)
+  assert.equal(result.decision.kind, 'enter')
+  const warning = harness.logs.find((entry) => entry.level === 'warn' && entry.message.startsWith('PAYLOAD_OVER_BUDGET:'))
+  assert.ok(warning)
+  assert.match(warning.message, /sessionId=text-session/)
 })
 
 test('incoming images count against the window and dry-run only logs', async () => {

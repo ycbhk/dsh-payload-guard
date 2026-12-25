@@ -26,6 +26,9 @@ export const Config = z.object({
 })
 
 const SETTINGS_PATH = '/api/image-window/settings'
+const SOFT_BUDGET_KB = 2.5 * 1024
+const PRUNE_BUDGET_KB = 4 * 1024
+const HARD_BUDGET_KB = 6 * 1024
 
 function json(status, payload) {
   return new Response(JSON.stringify(payload), {
@@ -109,38 +112,86 @@ export function createImageWindowListener(ctx, fallback) {
         const config = liveConfig(ctx, fallback)
         const session = agent?.session
         if (session !== undefined && session !== null) {
+          const header = typeof session.requestHeader === 'function' ? session.requestHeader() : undefined
+          const tools = header?.tools
           let snapshot = collectSurfaceSnapshot(session)
           const incoming = countIncomingImages(messages)
-          const plan = planImageWindow(snapshot.rows, incoming, config.keepImages)
+          let breakdown = measureRequestPayload(snapshot.messages, messages, tools)
+
+          // P2 soft budget: above 2.5 MiB, shrink the image window to the newest image first.
+          const softLimitHit = breakdown.estimatedTotalKB > SOFT_BUDGET_KB
+          const effectiveKeep = softLimitHit ? 1 : config.keepImages
+          const plan = planImageWindow(snapshot.rows, incoming, effectiveKeep)
           if (plan.targets.length > 0) {
             if (config.dryRun) {
               ctx.logger?.info?.(
                 `image-window (dry-run): would offload ${plan.offloadCount} oldest image occurrence(s); `
-                + `keep=${config.keepImages} before=${plan.retainedBefore} incoming=${incoming} `
+                + `keep=${effectiveKeep} before=${plan.retainedBefore} incoming=${incoming} `
                 + `targets=${JSON.stringify(plan.targets)}`,
               )
             } else {
               session.append('image/offload', { targets: plan.targets })
               ctx.logger?.info?.(
                 `image-window: offloaded ${plan.offloadCount} oldest image occurrence(s); `
-                + `keep=${config.keepImages} before=${plan.retainedBefore} after=${plan.retainedAfter} incoming=${incoming}`,
+                + `keep=${effectiveKeep} before=${plan.retainedBefore} after=${plan.retainedAfter} incoming=${incoming}`,
               )
               snapshot = collectSurfaceSnapshot(session)
+              breakdown = measureRequestPayload(snapshot.messages, messages, tools)
             }
           }
+
+          // P2 aggressive budget: above 4 MiB, proactively invoke the preset's built-in
+          // deterministic tool-result pruner once. Dry-run never mutates the session.
+          let proactivePrunedResults = 0
+          if (!config.dryRun && breakdown.estimatedTotalKB > PRUNE_BUDGET_KB) {
+            try {
+              const pruner = typeof agent?.ctx?.get === 'function' ? agent.ctx.get('toolResultPruner') : undefined
+              if (pruner !== undefined && pruner !== null && typeof pruner.pruneSession === 'function') {
+                const pruneResult = pruner.pruneSession(session)
+                proactivePrunedResults = Array.isArray(pruneResult?.pruned) ? pruneResult.pruned.length : 0
+                if (proactivePrunedResults > 0) {
+                  ctx.logger?.info?.(
+                    `image-window: proactive tool-result prune replaced ${proactivePrunedResults} result(s), `
+                    + `charsRemoved=${pruneResult?.charsRemoved ?? 0}`,
+                  )
+                  snapshot = collectSurfaceSnapshot(session)
+                  breakdown = measureRequestPayload(snapshot.messages, messages, tools)
+                }
+              } else {
+                ctx.logger?.warn?.('image-window: payload above 4 MiB but toolResultPruner is unavailable')
+              }
+            } catch (pruneError) {
+              ctx.logger?.warn?.(`image-window: proactive tool-result prune failed: ${pruneError?.message ?? String(pruneError)}`)
+            }
+          }
+
+          const softLimitAfter = softLimitHit || breakdown.estimatedTotalKB > SOFT_BUDGET_KB
+          const overHardLimit = breakdown.estimatedTotalKB > HARD_BUDGET_KB
+          const evolution = header?.config ?? payload?.modelSelection ?? {}
+          const sid = typeof session.id === 'string' ? session.id.slice(-8) : undefined
           try {
-            const header = typeof session.requestHeader === 'function' ? session.requestHeader() : undefined
-            const breakdown = measureRequestPayload(snapshot.messages, messages, header?.tools)
-            const evolution = header?.config ?? payload?.modelSelection ?? {}
             ctx.logger?.info?.((`image-window payload: ${JSON.stringify({
+              sessionId: session.id,
+              sid,
               provider: evolution.provider,
               model: evolution.model,
               turn: payload?.turn,
               step: payload?.step,
+              effectiveKeepImages: effectiveKeep,
+              softLimitHit: softLimitAfter,
+              proactivePrunedResults,
+              overHardLimit,
               ...breakdown,
             })}`))
           } catch (measureError) {
             ctx.logger?.warn?.(`image-window: payload measurement failed: ${measureError?.message ?? String(measureError)}`)
+          }
+          if (overHardLimit) {
+            ctx.logger?.warn?.(
+              `PAYLOAD_OVER_BUDGET: estimated ${breakdown.estimatedTotalMiB} MiB exceeds hard budget `
+              + `${HARD_BUDGET_KB / 1024} MiB; dryRun=${config.dryRun} sessionId=${session.id} sid=${sid} `
+              + `turn=${payload?.turn} step=${payload?.step} provider=${evolution.provider} model=${evolution.model}`,
+            )
           }
         }
       } catch (error) {
