@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'dsh-image-window'
     const PATH = '/api/image-window/settings'
-    const FALLBACK_DEFAULTS = { keepImages: 3, dryRun: false }
+    const FALLBACK_DEFAULTS = { keepImages: 2, dryRun: false }
 
     const CSS = `
 .iw-section{display:flex;flex-direction:column;gap:24px;width:100%;min-width:0;padding:8px 0;box-sizing:border-box;color:var(--dsw-alias-label-primary)}
@@ -285,7 +285,7 @@ window.__ModuleLoader__.load({
               'intro': '每条请求只保留最近保留数量的历史图片；新消息首次携带的图片仍全部发送。更早的历史图片会变成带本地路径的文字占位符，需要时模型可以用 read_image 重新读取。',
               'group.window': '窗口设置',
               'keep.title': '保留最近图片数',
-              'keep.hint': '默认 3，建议 2–4。数值越小报文越省；调大后模型能直接看到更多尚未卸载的旧图。',
+              'keep.hint': '默认 2，建议 1–3。数值越小报文越省；调大后模型能直接看到更多尚未卸载的旧图。',
               'keep.choice': '保留最近图片数',
               'dry.title': '演练模式',
               'dry.hint': '开启后只在 DSH 日志里记录将被卸载的图片位置（消息序号与图片序号），不写入 image/offload 事件。适合先观察命中情况。',
@@ -311,7 +311,7 @@ window.__ModuleLoader__.load({
               'error.saveRejected': '设置服务拒绝了本次保存，请重试。',
               'error.unknown': '未知错误',
               'backstop.title': '提供方兜底上限',
-              'backstop.body': 'llm-pi-ai 中的 reallyai、reallyai-gpt 与 maas 路由已配置兜底预算：单次请求最多 4 张图片、4 MiB base64 图片载荷；超限时由内置插件 dsh-compaction-image-offload 卸载最旧的图片。若之后修改了 llm-pi-ai 的图片预算，以实际配置为准。',
+              'backstop.body': 'llm-pi-ai 中的 reallyai、reallyai-gpt 与 maas 路由已配置兜底预算：单次请求最多 3 张图片、2 MiB base64 图片载荷，图片按约 1024×1024 像素、单张约 0.5 MiB 原始字节缩放；超限时由内置插件 dsh-compaction-image-offload 卸载最旧的图片。若之后修改了 llm-pi-ai 的图片预算，以实际配置为准。',
             },
             en: {
               'nav': 'Image window',
@@ -319,7 +319,7 @@ window.__ModuleLoader__.load({
               'intro': 'Each request retains only the newest N historical images; images in a newly sent message are still delivered in full on their first request. Older history images become text placeholders with their local paths, which the model can reopen with read_image when needed.',
               'group.window': 'Window settings',
               'keep.title': 'Recent images to keep',
-              'keep.hint': 'Default 3; 2–4 is recommended. Smaller values reduce the request payload; raising the limit lets the model see more older images that have not already been offloaded.',
+              'keep.hint': 'Default 2; 1–3 is recommended. Smaller values reduce the request payload; raising the limit lets the model see more older images that have not already been offloaded.',
               'keep.choice': 'Recent images to keep',
               'dry.title': 'Dry-run mode',
               'dry.hint': 'When on, only the positions of images that would be offloaded (message sequence and image index) are written to the DSH log; no image/offload event is appended. Useful for observing what would be dropped.',
@@ -345,7 +345,7 @@ window.__ModuleLoader__.load({
               'error.saveRejected': 'The settings service rejected this save. Try again.',
               'error.unknown': 'Unknown error',
               'backstop.title': 'Provider backstop limits',
-              'backstop.body': 'The reallyai, reallyai-gpt, and maas routes in llm-pi-ai have backstop budgets: at most 4 images and 4 MiB of base64 image payload per request. When exceeded, the built-in dsh-compaction-image-offload plugin removes the oldest images. If llm-pi-ai image budgets are changed later, the actual configuration wins.',
+              'backstop.body': 'The reallyai, reallyai-gpt, and maas routes in llm-pi-ai have backstop budgets: at most 3 images and 2 MiB of base64 image payload per request, with images scaled to about a 1024×1024 pixel budget and about 0.5 MiB of raw bytes each. When exceeded, the built-in dsh-compaction-image-offload plugin removes the oldest images. If llm-pi-ai image budgets are changed later, the actual configuration wins.',
             },
           }),
           'dsh-image-window: locale',

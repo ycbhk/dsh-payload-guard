@@ -119,6 +119,12 @@ test('pre-step offloads only the oldest images beyond keepImages and is idempote
   assert.equal(result.nextCalls, 1)
   assert.equal(session.appends.length, 1)
   assert.match(harness.logs[0].message, /offloaded 2 oldest image occurrence/)
+  const payloadLog = harness.logs.find((entry) => entry.message.startsWith('image-window payload: '))
+  assert.ok(payloadLog)
+  const payload = JSON.parse(payloadLog.message.slice('image-window payload: '.length))
+  assert.equal(payload.offloadedImages, 2)
+  assert.equal(payload.historyImages, 3)
+  assert.equal(payload.estimatedTotalKB > 0, true)
 })
 
 test('incoming images count against the window and dry-run only logs', async () => {
@@ -152,7 +158,7 @@ test('settings route reads, validates, and persists values through the settings 
   assert.equal(response.status, 200)
   let body = await response.json()
   assert.deepEqual(body.values, { keepImages: 4, dryRun: false })
-  assert.deepEqual(body.defaults, { keepImages: 3, dryRun: false })
+  assert.deepEqual(body.defaults, { keepImages: 2, dryRun: false })
   assert.deepEqual(body.limits, { keepImages: { min: 1, max: 8 } })
 
   response = await route.fetch(new Request('http://localhost/api/image-window/settings', {

@@ -14,6 +14,7 @@
   "files": [
     "index.js",
     "policy.js",
+    "measure.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -29,7 +30,7 @@
   },
   "scripts": {
     "check": "node --check index.js && node --check policy.js && node --check client.js",
-    "test": "node --test tests/policy.test.mjs tests/host.test.mjs"
+    "test": "node --test tests/policy.test.mjs tests/measure.test.mjs tests/host.test.mjs"
   },
   "dsh": {
     "bundle": {

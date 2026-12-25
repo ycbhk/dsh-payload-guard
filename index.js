@@ -16,6 +16,7 @@ import {
   normalizeSettings,
   planImageWindow,
 } from './policy.js'
+import { measureRequestPayload } from './measure.js'
 
 export const name = 'dsh-image-window'
 
@@ -56,18 +57,27 @@ function settingsNamespace(ctx) {
   return undefined
 }
 
+const SURFACE_EVENT_TYPES = new Set([
+  'system/message',
+  'developer/message',
+  'user/message',
+  'assistant/message',
+  'tool/result',
+])
+
 /**
- * Collect image occurrences from current user/tool-result surface messages.
- * Indexes count every image block in the derived message, including offloaded ones.
+ * Derive the current model-visible surface once for both planning and metering.
+ * Image indexes count every image block in the derived message, including offloaded ones.
  */
-function collectSurfaceImageRows(session) {
+function collectSurfaceSnapshot(session) {
   const rows = []
+  const messages = []
   const nodes = session?.surface?.nodes
-  if (!Array.isArray(nodes)) return rows
+  if (!Array.isArray(nodes)) return { rows, messages }
   for (const seq of nodes) {
     const event = session.eventAt(seq)
     if (event === undefined || event === null) continue
-    if (event.type !== 'user/message' && event.type !== 'tool/result') continue
+    if (!SURFACE_EVENT_TYPES.has(event.type)) continue
     let message
     try {
       message = session.deriveEventMessage(event)
@@ -76,6 +86,8 @@ function collectSurfaceImageRows(session) {
     }
     const content = message?.content
     if (!Array.isArray(content)) continue
+    messages.push({ type: event.type, message })
+    if (event.type !== 'user/message' && event.type !== 'tool/result') continue
     const images = []
     let imageIndex = 0
     for (const block of content) {
@@ -85,7 +97,7 @@ function collectSurfaceImageRows(session) {
     }
     if (images.length > 0) rows.push({ seq, images })
   }
-  return rows
+  return { rows, messages }
 }
 
 /** Build the prepended `agent/pre-step` waterfall listener. */
@@ -97,9 +109,9 @@ export function createImageWindowListener(ctx, fallback) {
         const config = liveConfig(ctx, fallback)
         const session = agent?.session
         if (session !== undefined && session !== null) {
-          const rows = collectSurfaceImageRows(session)
+          let snapshot = collectSurfaceSnapshot(session)
           const incoming = countIncomingImages(messages)
-          const plan = planImageWindow(rows, incoming, config.keepImages)
+          const plan = planImageWindow(snapshot.rows, incoming, config.keepImages)
           if (plan.targets.length > 0) {
             if (config.dryRun) {
               ctx.logger?.info?.(
@@ -113,7 +125,22 @@ export function createImageWindowListener(ctx, fallback) {
                 `image-window: offloaded ${plan.offloadCount} oldest image occurrence(s); `
                 + `keep=${config.keepImages} before=${plan.retainedBefore} after=${plan.retainedAfter} incoming=${incoming}`,
               )
+              snapshot = collectSurfaceSnapshot(session)
             }
+          }
+          try {
+            const header = typeof session.requestHeader === 'function' ? session.requestHeader() : undefined
+            const breakdown = measureRequestPayload(snapshot.messages, messages, header?.tools)
+            const evolution = header?.config ?? payload?.modelSelection ?? {}
+            ctx.logger?.info?.((`image-window payload: ${JSON.stringify({
+              provider: evolution.provider,
+              model: evolution.model,
+              turn: payload?.turn,
+              step: payload?.step,
+              ...breakdown,
+            })}`))
+          } catch (measureError) {
+            ctx.logger?.warn?.(`image-window: payload measurement failed: ${measureError?.message ?? String(measureError)}`)
           }
         }
       } catch (error) {

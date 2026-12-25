@@ -18,15 +18,15 @@ function rowsOf(count, startSeq = 10) {
 }
 
 test('defaults and normalization stay inside 1..8', () => {
-  assert.equal(DEFAULT_KEEP_IMAGES, 3)
+  assert.equal(DEFAULT_KEEP_IMAGES, 2)
   assert.equal(MIN_KEEP_IMAGES, 1)
   assert.equal(MAX_KEEP_IMAGES, 8)
-  assert.deepEqual(normalizeSettings(undefined), { keepImages: 3, dryRun: false })
+  assert.deepEqual(normalizeSettings(undefined), { keepImages: 2, dryRun: false })
   assert.deepEqual(normalizeSettings({ keepImages: 5, dryRun: true }), { keepImages: 5, dryRun: true })
-  assert.equal(normalizeKeepImages(0), 3)
-  assert.equal(normalizeKeepImages(9), 3)
-  assert.equal(normalizeKeepImages(2.5), 3)
-  assert.equal(normalizeKeepImages('4'), 3)
+  assert.equal(normalizeKeepImages(0), 2)
+  assert.equal(normalizeKeepImages(9), 2)
+  assert.equal(normalizeKeepImages(2.5), 2)
+  assert.equal(normalizeKeepImages('4'), 2)
   assert.equal(normalizeKeepImages(8), 8)
   assert.equal(normalizeKeepImages(1), 1)
 })

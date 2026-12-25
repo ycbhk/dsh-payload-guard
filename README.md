@@ -5,15 +5,16 @@ DSH（DeepSeek Harness）插件：给模型请求加一个“历史图片窗口�
 ## 功能
 
 - 在 `agent/pre-step` 阶段（排在文本压缩之前）检查当前会话的模型可见消息。
-- 只处理 `user/message` 与 `tool/result` 里的图片，保留最新 `keepImages` 张（默认 3，可设 1–8）。
+- 只处理 `user/message` 与 `tool/result` 里的图片，保留最新 `keepImages` 张（默认 2，可设 1–8）。
 - 超出的最老图片出现位置追加内置 `image/offload` 事件，复用 DSH 自带的投影与占位文本逻辑。
 - 新用户消息里的图片在首次请求时全部可见，即使超过窗口也如此；从下一步开始按窗口保留最新 N 张。
 - 对当前 profile 的所有会话生效，包括旧会话恢复后产生的新请求。
+- 每个 `agent/pre-step` 输出一行 `image-window payload: {...}` 日志（category 字节估算，不含正文）：工具 schema、系统、assistant、历史用户文本、工具输出、当前消息、历史/当前图片 base64 估算，以及内联 data URL / 长 base64 检测，用于定位大报文来源。
 - 提供可视化设置面板：**设置 → 图片窗口**。
 
 ## 设置面板
 
-- **保留最近图片数**：1–8，默认 3。
+- **保留最近图片数**：1–8，默认 2。
 - **演练模式（dryRun）**：开启后只向 DSH 日志写入将卸载多少张图片，以及目标位置（消息序号 `seq` 与图片序号 `imageIndexes`），不追加 `image/offload` 事件。建议先开启观察，再关闭并保存正式生效。
 - 设置通过 DSH 的 `settings` 服务保存到 profile 配置，热更新，无需重启。
 
@@ -24,21 +25,47 @@ DSH（DeepSeek Harness）插件：给模型请求加一个“历史图片窗口�
 配合 `llm-pi-ai` 提供方图片预算使用（`reallyai`、`reallyai-gpt`、`maas`）：
 
 ```yaml
-maxRequestImages: 4
-maxRequestImageBytes: 4194304
+maxRequestImages: 3
+maxRequestImageBytes: 2097152
 imageOffloadCountQuantum: 1
-requestImageBudgetCount: 4
+requestImageBudgetCount: 3
+requestImagePixelBudget: 1048576
 ```
 
-- 单次请求最多 4 张图、4 MiB base64 聚合图片载荷，超出时由内置 `dsh-compaction-image-offload` 卸载最旧图片。
-- 单张图原始字节上限约 0.75 MiB（`4 MiB / 4` 均分）。
+- 单次请求最多 3 张图、2 MiB base64 聚合图片载荷，超出时由内置 `dsh-compaction-image-offload` 卸载最旧图片。
+- 单张图原始字节上限约 0.5 MiB（`2 MiB / 3` 均分），像素预算约 1024×1024。
 - 该预算也保护文本压缩时发出的摘要请求。
+
+## 文本与工具输出预算
+
+与 `standard` preset 的覆盖配置配合使用：
+
+```yaml
+compaction-basic:
+  modelPolicies:
+    - provider: reallyai
+      model: deepseek-v4.1-flash
+      thresholdRatio: 0.12
+      retainTokens: 16000
+    - provider: maas
+      model: deepseek-v4.1-flash-1214
+      thresholdRatio: 0.12
+      retainTokens: 16000
+tool-result-pruner:
+  thresholdChars: 6000
+  headChars: 3000
+  tailChars: 500
+```
+
+- 约 12 万 token 触发文本压缩，逐字保留尾部约 1.6 万 token。
+- 压缩时先把超过 6000 字符的历史工具结果裁成 3000 字符头 + 标记 + 500 字符尾。
+- 该覆盖会复制安装版 `standard` preset 的完整插件列表；升级 DSH 后需要重新同步。
 
 ## 配置项
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `keepImages` | 整数 1–8 | `3` | 每条请求保留的最新图片出现次数 |
+| `keepImages` | 整数 1–8 | `2` | 每条请求保留的最新图片出现次数 |
 | `dryRun` | 布尔 | `false` | 只记录日志，不写入 `image/offload` |
 
 ## 安装
@@ -50,8 +77,9 @@ requestImageBudgetCount: 4
 ```powershell
 node --check index.js
 node --check policy.js
+node --check measure.js
 node --check client.js
-node --test tests/policy.test.mjs
+npm test
 ```
 
 ## 限制

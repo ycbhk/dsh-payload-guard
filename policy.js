@@ -4,7 +4,7 @@
  * No DSH imports live here so the selection logic can be tested with plain Node.
  */
 
-export const DEFAULT_KEEP_IMAGES = 3
+export const DEFAULT_KEEP_IMAGES = 2
 export const MIN_KEEP_IMAGES = 1
 export const MAX_KEEP_IMAGES = 8
 export const DEFAULT_DRY_RUN = false
