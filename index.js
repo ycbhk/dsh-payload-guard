@@ -1,0 +1,199 @@
+/**
+ * dsh-image-window — Host half.
+ *
+ * Before each model step, keeps only the newest N retained images on the
+ * session surface by appending the built-in durable `image/offload` event for
+ * older occurrences. Also serves the GET/POST settings route used by the
+ * visual Settings section.
+ */
+
+import z from '@deepseek-ai/schemastery'
+import {
+  DEFAULT_SETTINGS,
+  MAX_KEEP_IMAGES,
+  MIN_KEEP_IMAGES,
+  countIncomingImages,
+  normalizeSettings,
+  planImageWindow,
+} from './policy.js'
+
+export const name = 'dsh-image-window'
+
+export const Config = z.object({
+  keepImages: z.number().step(1).min(MIN_KEEP_IMAGES).max(MAX_KEEP_IMAGES).default(DEFAULT_SETTINGS.keepImages).volatile(),
+  dryRun: z.boolean().default(DEFAULT_SETTINGS.dryRun).volatile(),
+})
+
+const SETTINGS_PATH = '/api/image-window/settings'
+
+function json(status, payload) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  })
+}
+
+/** Read the live row config, which the settings service updates in place. */
+function liveConfig(ctx, fallback) {
+  const live = ctx.fiber?.entry?.options?.config
+  const source = live !== null && typeof live === 'object' ? { ...fallback, ...live } : fallback
+  return normalizeSettings(source)
+}
+
+/** Locate the short Loader row id expected by the settings service. */
+function settingsNamespace(ctx) {
+  const entry = ctx.fiber?.entry
+  const shortId = entry?.options?.id
+  if (typeof shortId === 'string' && shortId.length > 0) return shortId
+  const reported = ctx.get('profileContext')?.entryId
+  if (typeof reported === 'string' && reported.length > 0) {
+    const parts = reported.split(':')
+    return parts[parts.length - 1]
+  }
+  return undefined
+}
+
+/**
+ * Collect image occurrences from current user/tool-result surface messages.
+ * Indexes count every image block in the derived message, including offloaded ones.
+ */
+function collectSurfaceImageRows(session) {
+  const rows = []
+  const nodes = session?.surface?.nodes
+  if (!Array.isArray(nodes)) return rows
+  for (const seq of nodes) {
+    const event = session.eventAt(seq)
+    if (event === undefined || event === null) continue
+    if (event.type !== 'user/message' && event.type !== 'tool/result') continue
+    let message
+    try {
+      message = session.deriveEventMessage(event)
+    } catch {
+      continue
+    }
+    const content = message?.content
+    if (!Array.isArray(content)) continue
+    const images = []
+    let imageIndex = 0
+    for (const block of content) {
+      if (block === null || typeof block !== 'object' || block.type !== 'image') continue
+      images.push({ index: imageIndex, offloaded: block.offloaded === true })
+      imageIndex += 1
+    }
+    if (images.length > 0) rows.push({ seq, images })
+  }
+  return rows
+}
+
+/** Build the prepended `agent/pre-step` waterfall listener. */
+export function createImageWindowListener(ctx, fallback) {
+  return async (payload, next) => {
+    const { agent, messages, signal } = payload ?? {}
+    if (signal?.aborted !== true) {
+      try {
+        const config = liveConfig(ctx, fallback)
+        const session = agent?.session
+        if (session !== undefined && session !== null) {
+          const rows = collectSurfaceImageRows(session)
+          const incoming = countIncomingImages(messages)
+          const plan = planImageWindow(rows, incoming, config.keepImages)
+          if (plan.targets.length > 0) {
+            if (config.dryRun) {
+              ctx.logger?.info?.(
+                `image-window (dry-run): would offload ${plan.offloadCount} oldest image occurrence(s); `
+                + `keep=${config.keepImages} before=${plan.retainedBefore} incoming=${incoming} `
+                + `targets=${JSON.stringify(plan.targets)}`,
+              )
+            } else {
+              session.append('image/offload', { targets: plan.targets })
+              ctx.logger?.info?.(
+                `image-window: offloaded ${plan.offloadCount} oldest image occurrence(s); `
+                + `keep=${config.keepImages} before=${plan.retainedBefore} after=${plan.retainedAfter} incoming=${incoming}`,
+              )
+            }
+          }
+        }
+      } catch (error) {
+        // Never break a turn because optional image pruning failed.
+        ctx.logger?.warn?.(`image-window: skipped offload: ${error?.message ?? String(error)}`)
+      }
+    }
+    return next()
+  }
+}
+
+async function handleSettings(scope, pluginCtx, fallback, request) {
+  if (request.method === 'GET') {
+    return json(200, {
+      ok: true,
+      values: liveConfig(pluginCtx, fallback),
+      defaults: DEFAULT_SETTINGS,
+      limits: { keepImages: { min: MIN_KEEP_IMAGES, max: MAX_KEEP_IMAGES } },
+    })
+  }
+  if (request.method !== 'POST') return json(405, { ok: false, code: 'METHOD_NOT_ALLOWED' })
+
+  let body
+  try {
+    body = await request.json()
+  } catch {
+    return json(400, { ok: false, code: 'INVALID_BODY' })
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    return json(400, { ok: false, code: 'INVALID_BODY' })
+  }
+
+  const patch = {}
+  if (Object.prototype.hasOwnProperty.call(body, 'keepImages')) {
+    if (!Number.isInteger(body.keepImages) || body.keepImages < MIN_KEEP_IMAGES || body.keepImages > MAX_KEEP_IMAGES) {
+      return json(400, { ok: false, code: 'INVALID_KEEP_IMAGES' })
+    }
+    patch.keepImages = body.keepImages
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'dryRun')) {
+    if (typeof body.dryRun !== 'boolean') return json(400, { ok: false, code: 'INVALID_DRY_RUN' })
+    patch.dryRun = body.dryRun
+  }
+  if (Object.keys(patch).length === 0) return json(400, { ok: false, code: 'NO_CHANGES' })
+
+  const ns = settingsNamespace(pluginCtx)
+  if (ns === undefined) return json(500, { ok: false, code: 'NO_NAMESPACE' })
+  try {
+    await scope.settings.update(ns, patch)
+  } catch (error) {
+    return json(500, {
+      ok: false,
+      code: 'SAVE_FAILED',
+      message: error instanceof Error ? error.message : String(error),
+    })
+  }
+  return json(200, {
+    ok: true,
+    values: liveConfig(pluginCtx, fallback),
+    defaults: DEFAULT_SETTINGS,
+    limits: { keepImages: { min: MIN_KEEP_IMAGES, max: MAX_KEEP_IMAGES } },
+  })
+}
+
+export function apply(ctx, config) {
+  const rawEntryConfig = ctx.fiber?.entry?.options?.config
+  const fallback = normalizeSettings(rawEntryConfig !== null && typeof rawEntryConfig === 'object' ? rawEntryConfig : config)
+  ctx.effect(
+    () => ctx.on('agent/pre-step', createImageWindowListener(ctx, fallback), { prepend: true }),
+    'dsh-image-window: pre-step image window',
+  )
+  ctx.inject(['connection', 'settings'], (scope) => {
+    scope.effect(
+      () => scope.connection.fetch.register({
+        path: SETTINGS_PATH,
+        methods: ['GET', 'POST'],
+        requestBody: 'buffered',
+        fetch: (request) => handleSettings(scope, ctx, fallback, request),
+      }),
+      'dsh-image-window: settings route',
+    )
+  })
+}

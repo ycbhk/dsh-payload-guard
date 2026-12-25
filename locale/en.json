@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Image window",
+    "description": "Keeps only the newest N historical images in DSH model requests (a newly sent message's batch is still delivered in full on its first request) and replaces older history images with path placeholders. Settings → Image window lets you adjust the window and dry-run mode."
+  }
+}

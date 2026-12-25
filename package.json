@@ -1,0 +1,46 @@
+{
+  "name": "dsh-image-window",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Keeps only the newest N images in DSH model requests and offloads older history images to path placeholders.",
+  "type": "module",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "policy.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.20.1"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.3",
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check policy.js && node --check client.js",
+    "test": "node --test tests/policy.test.mjs tests/host.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}
